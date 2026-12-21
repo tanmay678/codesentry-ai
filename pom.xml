@@ -26,8 +26,8 @@
         <!-- Keep the SQLite dialect on the same Hibernate version Spring Boot manages -->
         <hibernate-community-dialects.version>${hibernate.version}</hibernate-community-dialects.version>
         <!-- Override Spring Boot's Tomcat to a release that fixes CVE-2025-24813 and the
-             2026 Tomcat CVEs flagged by Trivy (fixed in 10.1.58). -->
-        <tomcat.version>10.1.58</tomcat.version>
+             2026 Tomcat CVEs flagged by Trivy (fixed in 10.1.61). -->
+        <tomcat.version>10.1.61</tomcat.version>
     </properties>
 
     <dependencies>
