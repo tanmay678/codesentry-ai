@@ -2,6 +2,7 @@ package com.aireview.platform;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
@@ -22,6 +23,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "security.jwt.secret=test-secret-that-is-long-enough-for-hmac-sha256"
 })
 @AutoConfigureMockMvc
+// Spring Boot turns metrics export off in tests by default; this turns it back on
+// so the /actuator/prometheus endpoint exists, as it does in the real app.
+@AutoConfigureObservability
 class ApplicationSmokeTest {
 
     @Autowired
