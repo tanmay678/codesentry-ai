@@ -1,0 +1,79 @@
+server:
+  port: 8080
+  shutdown: graceful   # finish in-flight requests when Kubernetes stops the pod
+
+spring:
+  application:
+    name: codesentry-ai
+  # In Kubernetes the JWT secret is mounted as a file named "security.jwt.secret"
+  # in this folder (a "config tree"). Locally the folder doesn't exist and is skipped.
+  config:
+    import: "optional:configtree:/etc/codesentry/secrets/"
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+  # ---- SQLite ("SQL-lite") datasource ----
+  datasource:
+    url: jdbc:sqlite:${DB_PATH:./data/codereview.db}
+    driver-class-name: org.sqlite.JDBC
+
+  jpa:
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          batch_size: 20
+    open-in-view: false
+
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 5MB
+
+# ---- Privately deployed LLM connection ----
+# Point this at any internally hosted, OpenAI/Ollama-compatible inference server.
+# Nothing is sent to a third-party/public API - the code never leaves your network.
+#
+# IMPORTANT: `model` must match EXACTLY what `ollama list` shows in the NAME column
+# (including any tag, e.g. "qwen2.5:7b" not just "qwen2.5"). If it doesn't match,
+# Ollama returns 404 "model not found" and the app falls back to static-analysis-only
+# results. Use the /api/llm/health endpoint (surfaced as a status badge on the
+# "New Review" page) to confirm connectivity + the exact model match before testing.
+llm:
+  provider: ${LLM_PROVIDER:ollama}                 # ollama | openai-compatible
+  base-url: ${LLM_BASE_URL:http://localhost:11434} # your local/internal Ollama server
+  model: ${LLM_MODEL:qwen2.5-coder:1.5b}           # must match `ollama list` exactly
+  timeout-seconds: ${LLM_TIMEOUT_SECONDS:180}
+  max-code-chars: 12000            # guardrail on how much source is sent per request
+  num-ctx: ${LLM_NUM_CTX:8192}     # Ollama context window; its default (2048) cuts off long files
+  temperature: 0.2
+
+# ---- JWT auth ----
+security:
+  jwt:
+    secret: ${JWT_SECRET:CHANGE_ME_this_should_be_a_long_random_secret_value_in_prod_2026}
+    expiration-minutes: 720
+
+# ---- Health probes and metrics (Spring Boot Actuator) ----
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true          # /actuator/health/liveness and /actuator/health/readiness
+      show-details: never
+  metrics:
+    tags:
+      application: codesentry-ai
+
+logging:
+  level:
+    com.aireview.platform: INFO
+    org.hibernate.SQL: WARN

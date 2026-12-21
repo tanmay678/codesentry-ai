@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Review Results · CodeSentry AI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand"><span class="logo-dot"></span> CodeSentry AI</div>
+  <nav>
+    <a href="/dashboard.html" data-page="dashboard">Dashboard</a>
+    <a href="/submit.html" data-page="submit">New Review</a>
+    <span class="muted" id="nav-username" style="font-size:13px;"></span>
+    <button class="btn" id="logout-btn">Log out</button>
+  </nav>
+</div>
+
+<div class="container">
+  <div id="content">
+    <p class="muted">Loading review...</p>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+requireAuth();
+initNavbar("dashboard");
+
+const params = new URLSearchParams(window.location.search);
+const submissionId = params.get("id");
+const content = document.getElementById("content");
+
+function scoreColor(score) {
+  if (score === null || score === undefined) return "var(--text-muted)";
+  if (score >= 80) return "var(--success)";
+  if (score >= 60) return "var(--medium)";
+  if (score >= 40) return "var(--high)";
+  return "var(--critical)";
+}
+
+function severityOrder(sev) {
+  return { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 }[sev] ?? 5;
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str || "";
+  return div.innerHTML;
+}
+
+async function load() {
+  if (!submissionId) {
+    content.innerHTML = `<div class="empty-state">No submission specified.</div>`;
+    return;
+  }
+
+  try {
+    const r = await apiFetch("/reviews/" + submissionId);
+
+    if (r.status === "PENDING" || r.status === "ANALYZING") {
+      content.innerHTML = `<div class="empty-state"><span class="spinner"></span><br><br>Analysis in progress — refresh in a moment.</div>`;
+      setTimeout(load, 3000);
+      return;
+    }
+
+    const vulns = (r.vulnerabilities || []).slice().sort((a, b) => severityOrder(a.severity) - severityOrder(b.severity));
+
+    const vulnHtml = vulns.length === 0
+      ? `<div class="empty-state">No issues found. Clean bill of health. ✅</div>`
+      : vulns.map(v => `
+          <div class="vuln-item ${v.severity}">
+            <div class="top-row">
+              <span class="badge ${v.severity}">${v.severity}</span>
+              <span class="title">${escapeHtml(v.title)}</span>
+              <span class="source-tag">${v.source === "LLM" ? "🤖 LLM" : "🔎 Static Rule"}</span>
+              ${v.lineNumber ? `<span class="meta">Line ${v.lineNumber}</span>` : ""}
+              <span class="meta">${escapeHtml(v.category)}</span>
+            </div>
+            <div class="desc">${escapeHtml(v.description)}</div>
+            ${v.recommendation ? `<div class="rec">💡 ${escapeHtml(v.recommendation)}</div>` : ""}
+          </div>
+        `).join("");
+
+    const severityCounts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
+    vulns.forEach(v => { if (severityCounts[v.severity] !== undefined) severityCounts[v.severity]++; });
+    const severityIcons = { CRITICAL: "⛔", HIGH: "⚠️", MEDIUM: "🔶", LOW: "🔵", INFO: "ℹ️" };
+    const severitySummaryHtml = Object.keys(severityCounts).map(sev => `
+      <div class="severity-chip ${sev} ${severityCounts[sev] === 0 ? "dimmed" : ""}">
+        <span>${severityIcons[sev]}</span>
+        <span class="count">${severityCounts[sev]}</span>
+        <span>${sev}</span>
+      </div>
+    `).join("");
+
+    content.innerHTML = `
+      <div class="flex-between">
+        <div>
+          <h1>${escapeHtml(r.title)}</h1>
+          <p class="subtitle">${escapeHtml(r.language)}${r.fileName ? " · " + escapeHtml(r.fileName) : ""} · <span class="badge ${r.status}">${r.status}</span> · reviewed by ${escapeHtml(r.llmModelUsed || "static rules only")}</p>
+        </div>
+        <div style="display:flex; align-items:center; gap:14px;">
+          <button type="button" class="btn" id="print-btn" onclick="printReport()">🖨️ Print Report</button>
+          <div class="score-ring" style="border-color:${scoreColor(r.overallScore)}; color:${scoreColor(r.overallScore)};">
+            ${r.overallScore !== null && r.overallScore !== undefined ? r.overallScore : "–"}
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-24">
+        <h2>Summary</h2>
+        <p>${escapeHtml(r.summary)}</p>
+      </div>
+
+      ${r.sourceCode ? `
+      <details class="card mt-24" open>
+        <summary style="cursor:pointer; font-weight:600; display:flex; align-items:center; justify-content:space-between;">
+          <span>Submitted code${r.fileName ? " — " + escapeHtml(r.fileName) : ""}</span>
+          <button type="button" class="btn" id="copy-code-btn" style="padding:4px 12px; font-size:12px;" onclick="event.preventDefault(); copySourceCode();">Copy</button>
+        </summary>
+        <pre id="submitted-code" style="white-space:pre-wrap; font-size:13px; margin-top:12px; max-height:500px; overflow:auto; background:var(--bg-panel-alt); padding:14px; border-radius:8px; border:1px solid var(--border);"><code>${escapeHtml(r.sourceCode)}</code></pre>
+      </details>
+      ` : ""}
+
+      ${r.llmRawResponse ? `
+      <details class="card mt-24">
+        <summary style="cursor:pointer; font-weight:600;">Raw LLM output (debug)</summary>
+        <pre style="white-space:pre-wrap; font-size:12px; color:var(--text-muted); margin-top:12px; max-height:400px; overflow:auto;">${escapeHtml(r.llmRawResponse)}</pre>
+      </details>
+      ` : ""}
+
+      <div class="mt-24">
+        <div class="section-title"><h2>Findings (${vulns.length})</h2></div>
+        <div class="severity-summary">${severitySummaryHtml}</div>
+        ${vulnHtml}
+      </div>
+    `;
+  } catch (err) {
+    content.innerHTML = `<div class="empty-state">Failed to load review: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function printReport() {
+  document.querySelectorAll("details:not([open])").forEach(d => d.setAttribute("open", ""));
+  setTimeout(() => window.print(), 50);
+}
+
+function copySourceCode() {
+  const codeEl = document.getElementById("submitted-code");
+  if (!codeEl) return;
+  navigator.clipboard.writeText(codeEl.textContent).then(() => {
+    showToast("Code copied to clipboard");
+  }).catch(() => {
+    showToast("Could not copy — select and copy manually", true);
+  });
+}
+
+load();
+</script>
+</body>
+</html>

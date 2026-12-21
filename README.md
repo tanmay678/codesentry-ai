@@ -1,146 +1,134 @@
-# CodeSentry AI — AI-Powered Code Review & Security Analysis Platform
+# CodeSentry AI
 
-A self-hosted platform that reviews source code for security vulnerabilities and
-quality issues using a **hybrid pipeline**: fast deterministic static-analysis
-rules, plus deep contextual review from a **privately deployed LLM** (Ollama,
-vLLM, TGI, LM Studio, or any OpenAI-compatible inference server running on your
-own infrastructure). Source code never leaves your network — the LLM endpoint
-is entirely configurable and defaults to `localhost`.
+![CI](https://github.com/tanmay678/codesentry-ai/actions/workflows/ci.yaml/badge.svg)
 
-## Stack
+A self-hosted code review tool. You paste in some code, and it checks it two ways: a set of fast regex rules for common security problems (SQL injection, hardcoded secrets, command injection, weak crypto and so on), and a review from an LLM that runs on your own machine through Ollama. The two sets of findings are merged into one report with a score out of 100.
 
-| Layer          | Technology                                              |
-|----------------|-----------------------------------------------------------|
-| Backend        | Java 17, Spring Boot 3.3 (Web, Security, Data JPA)      |
-| Database       | SQLite (via `sqlite-jdbc` + Hibernate community dialect) |
-| Auth           | Stateless JWT (jjwt)                                     |
-| LLM Layer      | HTTP client to a privately deployed model server (Ollama-native or OpenAI-compatible chat API) |
-| Frontend       | Static HTML5 / CSS3 / vanilla JS (no build step, served directly by Spring Boot) |
+The point of running the model yourself is that the code never leaves your network. Nothing is sent to OpenAI or any other outside API.
 
-## Architecture
+I first wrote this as a Spring Boot app. Later I containerised it, added a CI pipeline that scans and signs the image, and deployed it with its own LLM as a tenant on my [multi-tenant Kubernetes platform](https://github.com/tanmay678/multi-tenant-k8s-platform).
+
+## How it works
 
 ```
 Browser (HTML/CSS/JS)
-       │  fetch() + Bearer JWT
-       ▼
-Spring Boot REST API
-  ├── AuthController        → register/login, issues JWT
-  ├── CodeReviewController  → submit code, list/get reviews
-  ├── DashboardController   → aggregate stats
-  │
-  ▼
-CodeAnalysisService (orchestrator)
-  ├── SecurityScanService   → deterministic regex rules (SQLi, XSS, hardcoded
-  │                            secrets, weak crypto, command injection, etc.)
-  └── LLMService             → HTTP call to your privately deployed LLM
-                                 - /api/generate      (Ollama)
-                                 - /v1/chat/completions (OpenAI-compatible)
-       │
-       ▼
-  Merge findings → compute 0-100 score → persist to SQLite
-       (CodeSubmission → ReviewResult → Vulnerability[])
+      |  REST + JWT
+      v
+Spring Boot API ──> SecurityScanService   regex rules, instant
+      |         └─> LLMService            Ollama on the same network
+      v
+merge findings, score 0-100, save to SQLite
 ```
 
-Both analysis paths run for every submission and their findings are merged
-into one report, tagged by `source` (`STATIC` or `LLM`) so users can see which
-engine flagged what. If the LLM is unreachable, the platform still returns
-useful static-analysis results rather than failing the whole request.
+If the LLM is down or returns something unreadable, the review still comes back with the static findings instead of failing. Every finding is tagged with which engine found it (STATIC or LLM).
+
+## Stack
+
+- Java 17, Spring Boot 3.3 (Web, Security, Data JPA, Actuator)
+- SQLite through Hibernate
+- JWT authentication, BCrypt password hashing
+- Ollama (default model `qwen2.5-coder:1.5b`) or any OpenAI-compatible server such as vLLM
+- Plain HTML, CSS and JavaScript for the UI
+- Docker, GitHub Actions, Trivy, cosign, Kubernetes, Argo CD, Prometheus
+
+## Run it with Docker
+
+The easiest way. You only need Docker.
+
+```bash
+docker compose up --build
+```
+
+The first start downloads the Ollama image and the model, about 2 GB in total. Then open http://localhost:8080, create an account and go to **New Review**. The badge at the top of that page goes green once the model is ready.
+
+## Run it from source
+
+You need Java 17, Maven and Ollama.
+
+```bash
+ollama pull qwen2.5-coder:1.5b
+mvn spring-boot:run
+```
+
+Everything can be changed with environment variables:
+
+| Variable | Default |
+|---|---|
+| `LLM_PROVIDER` | `ollama` (or `openai-compatible`) |
+| `LLM_BASE_URL` | `http://localhost:11434` |
+| `LLM_MODEL` | `qwen2.5-coder:1.5b` |
+| `LLM_TIMEOUT_SECONDS` | `180` |
+| `LLM_NUM_CTX` | `8192` |
+| `JWT_SECRET` | a dev-only value; always set your own |
+| `DB_PATH` | `./data/codereview.db` |
+
+## The pipeline
+
+Every push runs `.github/workflows/ci.yaml`:
+
+1. Builds the app and runs the tests (unit tests for the rule engine, plus a smoke test that starts the whole app and checks the health endpoints, metrics and login).
+2. Builds the Docker image and scans it with Trivy. The build fails on any critical vulnerability that has a fix available.
+
+When I push a version tag (`git tag v1.0.0 && git push --tags`), it also:
+
+3. Pushes the image to GitHub Container Registry with an SBOM and build provenance attached.
+4. Signs the image with cosign, using GitHub's identity instead of a stored key.
+
+Anyone can check the signature:
+
+```bash
+cosign verify ghcr.io/tanmay678/codesentry-ai:v1.0.0 \
+  --certificate-identity-regexp 'https://github.com/tanmay678/codesentry-ai/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+## Running on Kubernetes
+
+The manifests live in the platform repo under `tenants/overlays/codesentry`. Argo CD deploys it like any other tenant, with a few differences because it's a real AI workload:
+
+- Ollama runs as its own Deployment with a volume for the model, and a post-sync Job downloads the model.
+- Both containers run as non-root with read-only filesystems, so they pass Pod Security "restricted".
+- The network is deny-all except traffic inside the namespace, DNS, Prometheus scraping, and HTTPS out from Ollama (to download the model).
+- The JWT key is a Kubernetes Secret created by the platform's bootstrap script. It's mounted as a file and never stored in Git.
+- Prometheus scrapes `/actuator/prometheus`, and a Grafana dashboard shows reviews, findings by severity, LLM success rate and latency.
+
+## Metrics
+
+On top of the standard Spring Boot metrics, the app records:
+
+| Metric | What it counts |
+|---|---|
+| `codesentry_reviews_total{llm}` | Reviews, split by whether the LLM part worked |
+| `codesentry_findings_total{severity,source}` | Findings by severity and engine |
+| `codesentry_llm_duration_seconds` | How long the LLM took (histogram) |
+| `codesentry_review_score` | Distribution of review scores |
+
+## Things I fixed along the way
+
+- **Long files were being cut off.** Ollama's default context window is 2048 tokens, so anything longer was silently truncated before the model saw it. The app now sets `num_ctx` (8192 by default).
+- **The model sometimes returned prose instead of JSON**, which made parsing fail and dropped the LLM findings. The app now uses Ollama's JSON mode.
+- **Saving a review failed with `UNIQUE constraint failed: review_results.submission_id`.** Hibernate was inserting the result twice because of the order the two sides of the relationship were saved in. Saving the owning side first fixed it.
+- **Requests failed with a blank 403 page.** Spring Security had no entry point configured for unauthenticated API calls. It now returns a proper 401 with a JSON message.
+
+## Limitations
+
+- Reviews run synchronously, so a slow model holds the request open. A queue with status polling would be better.
+- SQLite means a single replica. PostgreSQL would allow running several.
+- A 1.5B model running on a CPU misses things a bigger model would catch. The regex rules are there partly to cover for that.
+- CORS is wide open for local development.
 
 ## Project layout
 
 ```
-ai-code-review-platform/
-├── pom.xml
-├── src/main/java/com/aireview/platform/
-│   ├── AiCodeReviewPlatformApplication.java
-│   ├── config/          # LlmProperties, RestTemplate bean, Spring Security config
-│   ├── controller/      # REST controllers + global exception handler
-│   ├── dto/             # request/response records, LLM result shape
-│   ├── entity/          # JPA entities (User, CodeSubmission, ReviewResult, Vulnerability)
-│   ├── repository/      # Spring Data JPA repositories
-│   ├── security/        # JwtService, JwtAuthFilter
-│   ├── service/         # LLMService, SecurityScanService, CodeAnalysisService, UserService
-│   └── util/            # PromptBuilder
-└── src/main/resources/
-    ├── application.yml  # datasource, LLM endpoint, JWT secret
-    └── static/          # index/login/register/dashboard/submit/results .html, css/, js/
+src/main/java/com/aireview/platform/
+  config/       LLM settings, HTTP client, Spring Security
+  controller/   REST API and error handling
+  service/      LLMService, SecurityScanService, CodeAnalysisService, UserService
+  security/     JWT creation and the request filter
+  entity/       User, CodeSubmission, ReviewResult, Vulnerability
+src/main/resources/
+  application.yml
+  static/       the web pages
+src/test/       rule engine tests and the application smoke test
+Dockerfile, docker-compose.yml, .github/workflows/ci.yaml
 ```
-
-## Running it
-
-### 1. Prerequisites
-- Java 17+
-- Maven 3.9+
-- A privately deployed LLM server reachable over HTTP, e.g.:
-  - **Ollama**: `ollama serve` (default `http://localhost:11434`), with a code
-    model pulled, e.g. `ollama pull codellama:13b-instruct`
-  - or any OpenAI-compatible server (vLLM, Text Generation Inference, LM Studio)
-
-### 2. Configure the LLM connection
-Edit `src/main/resources/application.yml` (or override via env vars):
-
-```yaml
-llm:
-  provider: ollama                 # or: openai-compatible
-  base-url: http://localhost:11434 # your internal model server
-  model: codellama:13b-instruct
-```
-
-Environment variable overrides are also supported, e.g.:
-```
-LLM_BASE_URL=http://internal-llm.mycompany.local:8000 \
-LLM_MODEL=deepseek-coder-33b \
-JWT_SECRET=$(openssl rand -hex 32) \
-mvn spring-boot:run
-```
-(map these via `--llm.base-url=...` etc., or add matching entries to
-`application.yml` — Spring Boot supports both.)
-
-### 3. Build & run
-```bash
-mvn clean package
-java -jar target/ai-code-review-platform.jar
-```
-or during development:
-```bash
-mvn spring-boot:run
-```
-
-The app starts on **http://localhost:8080**. The SQLite database file is
-created automatically at `./data/codereview.db` on first run (schema is
-generated by Hibernate — `ddl-auto: update`).
-
-### 4. Use it
-1. Open `http://localhost:8080` → **Create account**
-2. Go to **New Review**, paste in some source code, pick a language, submit
-3. The platform runs static rules + calls your LLM, then shows a merged
-   findings report with severity, category, line number, and remediation advice
-4. **Dashboard** shows aggregate stats (average score, open critical/high issues)
-
-## Notes on the static rule engine
-
-`SecurityScanService` ships with rules for: SQL injection, hardcoded secrets,
-OS command injection, insecure deserialization, weak cryptography (MD5/SHA1/DES/RC4),
-XSS, path traversal, plaintext HTTP, sensitive-data logging, and overly broad
-exception handling. These are intentionally simple/fast pattern checks — the
-LLM pass is where deeper, context-aware analysis happens. Add more `Rule`
-entries in that class to extend coverage.
-
-## Security notes
-- Passwords are hashed with BCrypt.
-- API auth is stateless JWT (`Authorization: Bearer <token>`), 12h expiry by default.
-- CORS is permissive by default for local development — tighten
-  `SecurityConfig.corsConfigurationSource()` before any production deployment.
-- Set a strong, random `JWT_SECRET` in production (`security.jwt.secret`).
-- The synchronous review call in `CodeReviewController.submit()` is fine for a
-  demo/small team; for heavier load, move `codeAnalysisService.runFullAnalysis()`
-  onto an async executor or queue and poll `GET /api/reviews/{id}` for status.
-
-## Extending
-- Swap SQLite for Postgres/MySQL by changing `spring.datasource.*` and the
-  Hibernate dialect — the rest of the code is unchanged (`spring-data-jpa`
-  abstracts the SQL dialect).
-- Add role-based endpoints using the `SECURITY_ANALYST` / `ADMIN` roles already
-  modeled on `User`.
-- Stream LLM output incrementally by switching `LLMService` to consume
-  Server-Sent Events instead of a single blocking call.

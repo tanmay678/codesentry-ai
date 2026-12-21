@@ -14,9 +14,9 @@
     <groupId>com.aireview</groupId>
     <artifactId>ai-code-review-platform</artifactId>
     <version>1.0.0</version>
-    <name>AI-Powered Code Review and Security Analysis Platform</name>
-    <description>Spring Boot platform that pairs static security scanning with a privately deployed LLM for
-        automated code review</description>
+    <name>CodeSentry AI</name>
+    <description>Spring Boot platform that pairs static security scanning with a privately deployed LLM
+        for automated code review</description>
     <packaging>jar</packaging>
 
     <properties>
@@ -42,6 +42,17 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- Health probes and Prometheus metrics for Kubernetes -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+            <scope>runtime</scope>
         </dependency>
 
         <!-- SQLite (SQL-lite) persistence -->

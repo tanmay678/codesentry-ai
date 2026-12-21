@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Dashboard · CodeSentry AI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="navbar">
+  <div class="brand"><span class="logo-dot"></span> CodeSentry AI</div>
+  <nav>
+    <a href="/dashboard.html" data-page="dashboard">Dashboard</a>
+    <a href="/submit.html" data-page="submit">New Review</a>
+    <span class="muted" id="nav-username" style="font-size:13px;"></span>
+    <button class="btn" id="logout-btn">Log out</button>
+  </nav>
+</div>
+
+<div class="container">
+  <div class="flex-between">
+    <div>
+      <h1>Dashboard</h1>
+      <p class="subtitle">Overview of your code review and security posture.</p>
+    </div>
+    <a class="btn primary" href="/submit.html">+ New Review</a>
+  </div>
+
+  <div class="grid stats" id="stats-grid" style="margin-top:22px;">
+    <div class="stat-card"><div class="label">Total Submissions</div><div class="value">–</div></div>
+    <div class="stat-card score"><div class="label">Average Score</div><div class="value">–</div></div>
+    <div class="stat-card critical"><div class="label">Open Critical</div><div class="value">–</div></div>
+    <div class="stat-card high"><div class="label">Open High</div><div class="value">–</div></div>
+  </div>
+
+  <div class="card mt-24">
+    <div class="section-title">
+      <h2>Recent Submissions</h2>
+    </div>
+    <div id="submissions-wrapper">
+      <p class="muted">Loading...</p>
+    </div>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script>
+requireAuth();
+initNavbar("dashboard");
+
+async function loadStats() {
+  try {
+    const stats = await apiFetch("/dashboard/stats");
+    const grid = document.getElementById("stats-grid");
+    grid.innerHTML = `
+      <div class="stat-card"><div class="label">Total Submissions</div><div class="value">${stats.totalSubmissions}</div></div>
+      <div class="stat-card score"><div class="label">Average Score</div><div class="value">${stats.averageScore || 0}</div></div>
+      <div class="stat-card critical"><div class="label">Open Critical</div><div class="value">${stats.criticalOpen}</div></div>
+      <div class="stat-card high"><div class="label">Open High</div><div class="value">${stats.highOpen}</div></div>
+    `;
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function loadSubmissions() {
+  const wrapper = document.getElementById("submissions-wrapper");
+  try {
+    const submissions = await apiFetch("/reviews");
+    if (submissions.length === 0) {
+      wrapper.innerHTML = `<div class="empty-state">No submissions yet. <a href="/submit.html">Submit your first code review</a>.</div>`;
+      return;
+    }
+
+    const rows = submissions.map(s => `
+      <tr onclick="window.location.href='/results.html?id=${s.id}'">
+        <td>${escapeHtml(s.title)}</td>
+        <td>${escapeHtml(s.language)}</td>
+        <td><span class="badge ${s.status}">${s.status}</span></td>
+        <td>${s.overallScore !== null && s.overallScore !== undefined ? s.overallScore : "–"}</td>
+        <td>${s.criticalCount || 0}</td>
+        <td>${s.highCount || 0}</td>
+        <td class="muted">${timeAgo(s.submittedAt)}</td>
+      </tr>
+    `).join("");
+
+    wrapper.innerHTML = `
+      <table>
+        <thead>
+          <tr><th>Title</th><th>Language</th><th>Status</th><th>Score</th><th>Critical</th><th>High</th><th>Submitted</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+  } catch (err) {
+    wrapper.innerHTML = `<p class="muted">Failed to load submissions.</p>`;
+    showToast(err.message, true);
+  }
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+loadStats();
+loadSubmissions();
+</script>
+</body>
+</html>

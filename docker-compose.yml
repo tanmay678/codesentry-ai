@@ -1,0 +1,60 @@
+# Runs CodeSentry with its own private LLM on one machine:
+#   docker compose up --build
+# First start downloads the Ollama image and the model (about 1 GB), then the
+# app is at http://localhost:8080
+name: codesentry
+
+services:
+  ollama:
+    image: ollama/ollama:0.5.7
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  # One-off job: pulls the model into the shared volume, then exits.
+  model-pull:
+    image: ollama/ollama:0.5.7
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-qwen2.5-coder:1.5b}"]
+    restart: "no"
+
+  app:
+    build: .
+    image: codesentry-ai:local
+    ports:
+      - "8080:8080"
+    environment:
+      LLM_BASE_URL: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5-coder:1.5b}
+      JWT_SECRET: ${JWT_SECRET:-local-dev-only-secret-change-me-0123456789}
+    volumes:
+      - app-data:/data
+    depends_on:
+      model-pull:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+
+volumes:
+  ollama-models:
+  app-data:
