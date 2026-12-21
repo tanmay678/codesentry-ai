@@ -110,7 +110,7 @@ On top of the standard Spring Boot metrics, the app records:
 - **Saving a review failed with `UNIQUE constraint failed: review_results.submission_id`.** Hibernate was inserting the result twice because of the order the two sides of the relationship were saved in. Saving the owning side first fixed it.
 - **Requests failed with a blank 403 page.** Spring Security had no entry point configured for unauthenticated API calls. It now returns a proper 401 with a JSON message.
 
-- **The first image scan failed.** Trivy found critical CVEs in the libraries Spring Boot 3.3.2 shipped with: eight in Tomcat (including CVE-2025-24813, a possible remote code execution), two in Spring Security and one in Spring MVC. I upgraded to Spring Boot 3.5.16 and pinned Tomcat to 10.1.61. The Spring MVC one (CVE-2026-47884) only affects apps that render XSLT views, which this app never does, and its only open-source fix is in Spring Boot 4. I recorded it in `.trivyignore` with the reason and an expiry date instead of turning the scan off.
+- **The first image scan failed.** Trivy found critical CVEs in the libraries Spring Boot 3.3.2 shipped with: eight in Tomcat (including CVE-2025-24813, a possible remote code execution), two in Spring Security and one in Spring MVC. I upgraded to Spring Boot 3.5.16 and pinned Tomcat to 10.1.61. The two remaining Spring MVC ones (CVE-2026-47884 and CVE-2026-47890) only affect apps that render XSLT views or stream view fragments over Server-Sent Events, which this app never does, and their only open-source fix is in Spring Boot 4. I recorded both in `.trivyignore` with the reason and an expiry date instead of turning the scan off.
 
 ## Limitations
 

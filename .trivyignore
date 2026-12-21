@@ -7,3 +7,9 @@
 # files and never uses XsltView or server-side view rendering. The only open
 # source fix is Spring Framework 7.0.9 (Spring Boot 4); upgrading is planned.
 CVE-2026-47884 exp:2027-03-31
+
+# CVE-2026-47890: Spring Framework SSE stream corruption when rendering view
+# fragments (spring-webmvc, CRLF injection). Requires Server-Sent Events combined
+# with view fragment rendering. CodeSentry returns plain JSON and never uses SSE
+# or fragments. Same situation as above: the only open source fix is 7.0.9.
+CVE-2026-47890 exp:2027-03-31
