@@ -24,7 +24,7 @@ If the LLM is down or returns something unreadable, the review still comes back 
 
 ## Stack
 
-- Java 17, Spring Boot 3.3 (Web, Security, Data JPA, Actuator)
+- Java 17, Spring Boot 3.5 (Web, Security, Data JPA, Actuator)
 - SQLite through Hibernate
 - JWT authentication, BCrypt password hashing
 - Ollama (default model `qwen2.5-coder:1.5b`) or any OpenAI-compatible server such as vLLM
@@ -110,12 +110,15 @@ On top of the standard Spring Boot metrics, the app records:
 - **Saving a review failed with `UNIQUE constraint failed: review_results.submission_id`.** Hibernate was inserting the result twice because of the order the two sides of the relationship were saved in. Saving the owning side first fixed it.
 - **Requests failed with a blank 403 page.** Spring Security had no entry point configured for unauthenticated API calls. It now returns a proper 401 with a JSON message.
 
+- **The first image scan failed.** Trivy found critical CVEs in the libraries Spring Boot 3.3.2 shipped with: eight in Tomcat (including CVE-2025-24813, a possible remote code execution), two in Spring Security and one in Spring MVC. I upgraded to Spring Boot 3.5.16 and pinned Tomcat to 10.1.58. The Spring MVC one (CVE-2026-47884) only affects apps that render XSLT views, which this app never does, and its only open-source fix is in Spring Boot 4. I recorded it in `.trivyignore` with the reason and an expiry date instead of turning the scan off.
+
 ## Limitations
 
 - Reviews run synchronously, so a slow model holds the request open. A queue with status polling would be better.
 - SQLite means a single replica. PostgreSQL would allow running several.
 - A 1.5B model running on a CPU misses things a bigger model would catch. The regex rules are there partly to cover for that.
 - CORS is wide open for local development.
+- Spring Boot 3.5 is past its open-source support window. Moving to Spring Boot 4 is the next upgrade.
 
 ## Project layout
 

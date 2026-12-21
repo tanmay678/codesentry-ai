@@ -1,0 +1,9 @@
+# Accepted risks. Every entry needs a reason and an expiry date, after which
+# Trivy reports it again and the decision has to be reviewed.
+
+# CVE-2026-47884: Spring Framework XsltView path traversal (spring-webmvc).
+# Only exploitable when an app renders views through XsltView with a "/**"
+# mapping and an implicit view name. CodeSentry is a JSON REST API plus static
+# files and never uses XsltView or server-side view rendering. The only open
+# source fix is Spring Framework 7.0.9 (Spring Boot 4); upgrading is planned.
+CVE-2026-47884 exp:2027-03-31

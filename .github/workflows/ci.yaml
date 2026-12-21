@@ -58,6 +58,7 @@ jobs:
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          trivyignores: .trivyignore   # documented, expiring exceptions only
 
   release:
     name: Publish, attest and sign
