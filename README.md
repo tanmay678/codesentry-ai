@@ -103,6 +103,35 @@ On top of the standard Spring Boot metrics, the app records:
 | `codesentry_llm_duration_seconds` | How long the LLM took (histogram) |
 | `codesentry_review_score` | Distribution of review scores |
 
+## Results
+
+I deployed v1.0.0 on my Kubernetes platform with `qwen2.5-coder:1.5b` running on CPU, and reviewed four deliberately vulnerable files in Java, Python and JavaScript.
+
+![Grafana dashboard for CodeSentry](docs/images/grafana-codesentry.png)
+
+| What | Result |
+|---|---|
+| CI pipeline | 12 tests pass, image scanned clean of fixable critical CVEs, signed with cosign |
+| LLM review time | about 30 s at p95 on CPU, after the model is loaded |
+| Java sample (SQL injection, hardcoded password, command injection) | All 3 caught by the static rules. The LLM also caught 2 of them, mislabelled the third as "insecure deserialization", and added one false positive |
+| Python sample (several planted issues) | 11 findings: hardcoded secrets, pickle and unsafe YAML loading, weak hashing, command injection and more |
+| JavaScript sample | The LLM output couldn't be used, so the app fell back to static rules only, as designed, and still caught the `innerHTML` XSS |
+
+![Java review: static rules and LLM findings side by side](docs/images/review-java-findings.png)
+
+![Python review findings](docs/images/review-python-findings.png)
+
+![JavaScript review falling back to static analysis](docs/images/review-js-static-fallback.png)
+
+What I learned from running it:
+
+- **The two engines really do cover for each other.** The regex rules never missed what they were written for, but they only know about 10 patterns. The model understood context but, at 1.5B parameters, got categories wrong and invented one issue.
+- **The fallback matters.** One review out of four got nothing usable from the model, and the user still got a report instead of an error.
+- **A dashboard bug I found:** Grafana showed a 100% LLM success rate even after that failed review. Prometheus can't count the first increment of a brand-new counter series, and the "failure" series didn't exist until the first failure. The fix is to register both counters at zero when the app starts.
+- **Duplicates:** when both engines find the same issue on the same line, it's listed twice. Merging by line and category would make reports cleaner.
+
+Sample PDF reports exported from the app are in [`docs/reports/`](docs/reports/).
+
 ## Things I fixed along the way
 
 - **Long files were being cut off.** Ollama's default context window is 2048 tokens, so anything longer was silently truncated before the model saw it. The app now sets `num_ctx` (8192 by default).
@@ -118,6 +147,7 @@ On top of the standard Spring Boot metrics, the app records:
 - SQLite means a single replica. PostgreSQL would allow running several.
 - A 1.5B model running on a CPU misses things a bigger model would catch. The regex rules are there partly to cover for that.
 - CORS is wide open for local development.
+- Counters for LLM failures only appear after the first failure, so the success-rate panel can read 100% too early (see Results).
 - Spring Boot 3.5 is past its open-source support window. Moving to Spring Boot 4 is the next upgrade.
 
 ## Project layout
